@@ -1,0 +1,6 @@
+{
+  "name": "VATFlow AI",
+  "description": "Cloud-based Finnish VAT compliance, automated transaction classification, VAT return filing, and business intelligence platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
