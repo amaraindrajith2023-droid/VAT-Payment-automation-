@@ -1,0 +1,22 @@
+{
+  "name": "vat-payment-automation",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+  // Optional: To bind a Cloudflare D1 database via config instead of the Cloudflare Dashboard,
+  // create it with `npx wrangler d1 create vatflow-db` and uncomment below with your database_id:
+  // , "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "vatflow-db",
+  //     "database_id": "YOUR_D1_DATABASE_ID"
+  //   }
+  // ]
+}

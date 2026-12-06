@@ -19,7 +19,15 @@
 ├── TASKS.md                  # Development checklist
 ├── README.md                 # Setup and usage instructions
 ├── AGENTS.md                 # AI coding conventions & domain invariants
-├── server.ts                 # Express API server, SQLite database & Gemini endpoint
+├── server.ts                 # Local/Node Express API server, SQLite & Gemini endpoint
+├── wrangler.jsonc            # Cloudflare Workers + Static Assets configuration
+├── CLOUDFLARE.md             # Cloudflare Workers & D1 deployment guide
+├── cloudflare/
+│   └── d1-schema.sql         # Cloudflare D1 SQLite schema
+├── worker/
+│   ├── index.ts              # Cloudflare Worker /api/* router & Gemini assistant
+│   ├── store.ts              # Cloudflare D1 & fallback storage layer
+│   └── types.ts              # Cloudflare Worker & D1 binding types
 ├── index.html                # HTML entry point & Google Fonts
 ├── metadata.json             # AI Studio applet metadata
 ├── package.json              # Dependencies and npm scripts
@@ -100,3 +108,10 @@ NODE_ENV=production npm start
 4. **Business Intelligence**: Inspect **Monthly VAT Trend** (Line Chart), **Debit vs Credit** (Bar Chart), and **Supplier Distribution** (Pie Chart).
 5. **VAT Intelligence Assistant**: Use quick prompts or ask custom questions about returns, suppliers, customers, auto-match rate, and recovery ratio.
 6. **Settings**: Edit Finnish company information, select VAT rate presets (`25.5%`, `14.0%`, `10.0%`, `0.0%`), manage classification rules, and use **Database Maintenance** (e.g., **Reset Everything** to start with an empty workspace).
+
+---
+
+## Deploying to Cloudflare Workers & D1
+
+See [`CLOUDFLARE.md`](./CLOUDFLARE.md) for full GitHub-to-Cloudflare deployment instructions, **D1 database binding (`DB`)**, and **`GEMINI_API_KEY` secret** configuration.
+

@@ -245,6 +245,10 @@ async function createApp() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', runtime: 'node-express', storage: 'sqlite' });
+  });
+
   // ============================================================
   // RULES API
   // ============================================================
