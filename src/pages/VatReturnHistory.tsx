@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FileCheck2, Archive, Search, Download } from 'lucide-react';
 import { formatCurrency, formatDate, formatDateTime } from '../utils/formatters.ts';
+import { computeTransactionVat, normalizeVatRate } from '../utils/vatEngine.ts';
 import type {
   HistoricalTransactionRecord,
   TransactionType,
@@ -209,6 +210,8 @@ export default function VatReturnHistory({
                 <th className="py-3 px-5">Description</th>
                 <th className="py-3 px-5">Type</th>
                 <th className="py-3 px-5 text-right">Amount</th>
+                <th className="py-3 px-5 text-right">VAT Rate</th>
+                <th className="py-3 px-5 text-right">VAT (€)</th>
                 <th className="py-3 px-5">VAT Decision</th>
                 <th className="py-3 px-5">VAT Period</th>
                 <th className="py-3 px-5">Archived At</th>
@@ -217,46 +220,56 @@ export default function VatReturnHistory({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredArchive.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                  <td colSpan={9} className="py-12 text-center text-slate-500">
                     No archived records match your current filters.
                   </td>
                 </tr>
               ) : (
-                filteredArchive.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3 px-5 text-xs text-slate-600 tabular-nums font-mono">
-                      {formatDate(tx.booking_date)}
-                    </td>
-                    <td className="py-3 px-5 font-medium text-slate-900">{tx.details}</td>
-                    <td className="py-3 px-5 text-xs font-semibold">
-                      <span
-                        className={
-                          tx.transaction_type === 'Credit' ? 'text-[#1976d2]' : 'text-slate-700'
-                        }
-                      >
-                        {tx.transaction_type}
-                      </span>
-                    </td>
-                    <td className="py-3 px-5 text-right font-semibold text-slate-900 tabular-nums font-mono">
-                      {formatCurrency(tx.amount)}
-                    </td>
-                    <td className="py-3 px-5 text-xs font-semibold">
-                      <span
-                        className={
-                          tx.user_decision === 'Yes' ? 'text-[#2e7d32]' : 'text-slate-600'
-                        }
-                      >
-                        {tx.user_decision}
-                      </span>
-                    </td>
-                    <td className="py-3 px-5 font-semibold text-slate-700 font-mono tabular-nums">
-                      {tx.vat_period}
-                    </td>
-                    <td className="py-3 px-5 text-xs text-slate-500 tabular-nums font-mono">
-                      {formatDateTime(tx.archived_at)}
-                    </td>
-                  </tr>
-                ))
+                filteredArchive.map((tx) => {
+                  const txRate = normalizeVatRate(tx.vat_rate, 25.5);
+                  const txVat = computeTransactionVat(tx, txRate);
+                  return (
+                    <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-5 text-xs text-slate-600 tabular-nums font-mono">
+                        {formatDate(tx.booking_date)}
+                      </td>
+                      <td className="py-3 px-5 font-medium text-slate-900">{tx.details}</td>
+                      <td className="py-3 px-5 text-xs font-semibold">
+                        <span
+                          className={
+                            tx.transaction_type === 'Credit' ? 'text-[#1976d2]' : 'text-slate-700'
+                          }
+                        >
+                          {tx.transaction_type}
+                        </span>
+                      </td>
+                      <td className="py-3 px-5 text-right font-semibold text-slate-900 tabular-nums font-mono">
+                        {formatCurrency(tx.amount)}
+                      </td>
+                      <td className="py-3 px-5 text-right text-xs text-slate-600 tabular-nums font-mono">
+                        {txRate.toFixed(1)}%
+                      </td>
+                      <td className="py-3 px-5 text-right text-xs font-semibold text-slate-700 tabular-nums font-mono">
+                        {formatCurrency(txVat)}
+                      </td>
+                      <td className="py-3 px-5 text-xs font-semibold">
+                        <span
+                          className={
+                            tx.user_decision === 'Yes' ? 'text-[#2e7d32]' : 'text-slate-600'
+                          }
+                        >
+                          {tx.user_decision}
+                        </span>
+                      </td>
+                      <td className="py-3 px-5 font-semibold text-slate-700 font-mono tabular-nums">
+                        {tx.vat_period}
+                      </td>
+                      <td className="py-3 px-5 text-xs text-slate-500 tabular-nums font-mono">
+                        {formatDateTime(tx.archived_at)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

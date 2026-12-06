@@ -174,7 +174,7 @@ export default function ExecutiveDashboard({
             VAT KPIs
           </h3>
           <p className="text-xs text-slate-500">
-            Computed at configured VAT rate of {Number(vatRate || 25.5).toFixed(1)}%
+            Calculated per transaction using rule &amp; row VAT rates (default {Number(vatRate || 25.5).toFixed(1)}%)
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">

@@ -7,6 +7,7 @@ export interface VatRule {
   keyword: string;
   transaction_type: TransactionType;
   vat_applicable: VatApplicableFlag;
+  vat_rate: number;
 }
 
 export interface TransactionRecord {
@@ -15,6 +16,7 @@ export interface TransactionRecord {
   details: string;
   transaction_type: TransactionType;
   amount: number;
+  vat_rate: number;
   system_suggestion: VatDecision;
   user_decision: VatDecision;
 }
@@ -35,6 +37,7 @@ export interface HistoricalTransactionRecord {
   details: string;
   transaction_type: TransactionType;
   amount: number;
+  vat_rate: number;
   user_decision: VatDecision;
   vat_period: string;
   archived_at: string;

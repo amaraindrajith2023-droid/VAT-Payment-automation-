@@ -6,6 +6,7 @@ export interface ParsedExcelTransaction {
   details: string;
   transaction_type: TransactionType;
   amount: number;
+  vat_rate?: number;
 }
 
 export const DEMO_FINNISH_TRANSACTIONS = [
@@ -101,11 +102,22 @@ export async function parseExcelFile(file: File): Promise<ParsedExcelTransaction
       transactionType = 'Credit';
     }
 
+    const rawRate = map.vatrate ?? map.alv ?? map.taxrate ?? map.vat;
+    let parsedRate: number | undefined;
+    if (rawRate !== undefined && rawRate !== null && String(rawRate).trim() !== '') {
+      const cleanedRate = String(rawRate).replace('%', '').replace(',', '.').trim();
+      const numRate = Number(cleanedRate);
+      if (Number.isFinite(numRate) && numRate >= 0 && numRate <= 100) {
+        parsedRate = Number(numRate.toFixed(2));
+      }
+    }
+
     parsed.push({
       booking_date: normalizeExcelDate(rawDate),
       details,
       transaction_type: transactionType,
-      amount: Math.abs(rawAmount)
+      amount: Math.abs(rawAmount),
+      ...(parsedRate !== undefined ? { vat_rate: parsedRate } : {})
     });
   }
 

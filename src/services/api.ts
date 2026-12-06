@@ -45,9 +45,21 @@ export const api = {
     keyword: string;
     transactionType: TransactionType;
     vatApplicable: VatApplicableFlag;
+    vatRate?: number;
   }) =>
     request<VatRule>('/api/rules', {
       method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateRule: (payload: {
+    id: number;
+    keyword?: string;
+    transactionType?: TransactionType;
+    vatApplicable?: VatApplicableFlag;
+    vatRate?: number;
+  }) =>
+    request<VatRule>('/api/rules', {
+      method: 'PATCH',
       body: JSON.stringify(payload)
     }),
   deleteRule: (id: number) =>
@@ -63,16 +75,27 @@ export const api = {
           details: string;
           transaction_type: TransactionType;
           amount: number;
+          vat_rate?: number;
         }
       | Array<{
           booking_date: string;
           details: string;
           transaction_type: TransactionType;
           amount: number;
+          vat_rate?: number;
         }>
   ) =>
     request<{ inserted: number; transactions: TransactionRecord[] }>('/api/transactions', {
       method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateTransaction: (payload: {
+    id: number;
+    user_decision?: VatDecision;
+    vat_rate?: number;
+  }) =>
+    request<TransactionRecord>('/api/transactions', {
+      method: 'PATCH',
       body: JSON.stringify(payload)
     }),
   updateTransactionDecision: (id: number, userDecision: VatDecision) =>

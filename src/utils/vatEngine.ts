@@ -21,13 +21,22 @@ export function normalizeVatDecision(value: unknown): VatDecision {
   return 'Review Required';
 }
 
-export function classifyTransaction(
+export function normalizeVatRate(value: unknown, fallback = 25.5): number {
+  if (value === null || value === undefined || value === '') return fallback;
+  const num = Number(String(value).replace(',', '.'));
+  if (!Number.isFinite(num) || num < 0 || num > 100) return fallback;
+  return Number(num.toFixed(2));
+}
+
+export function classifyTransactionDetailed(
   details: string,
   transactionType: TransactionType,
-  rules: VatRule[]
-): VatDecision {
+  rules: VatRule[],
+  defaultVatRate = 25.5
+): { decision: VatDecision; vatRate: number } {
   const normalizedDetails = String(details || '').toLowerCase();
   const normalizedType = transactionType.toLowerCase();
+  const safeDefaultRate = normalizeVatRate(defaultVatRate, 25.5);
 
   for (const rule of rules) {
     const keyword = String(rule.keyword || '').trim().toLowerCase();
@@ -37,11 +46,24 @@ export function classifyTransaction(
       normalizedDetails.includes(keyword) &&
       String(rule.transaction_type || '').toLowerCase() === normalizedType
     ) {
-      return rule.vat_applicable === 'Yes' ? 'Yes' : 'No';
+      const decision: VatDecision = rule.vat_applicable === 'Yes' ? 'Yes' : 'No';
+      const vatRate =
+        decision === 'Yes'
+          ? normalizeVatRate(rule.vat_rate, safeDefaultRate)
+          : safeDefaultRate;
+      return { decision, vatRate };
     }
   }
 
-  return 'Review Required';
+  return { decision: 'Review Required', vatRate: safeDefaultRate };
+}
+
+export function classifyTransaction(
+  details: string,
+  transactionType: TransactionType,
+  rules: VatRule[]
+): VatDecision {
+  return classifyTransactionDetailed(details, transactionType, rules).decision;
 }
 
 export function calculateVatAmount(grossAmount: number, vatRate = 25.5): number {
@@ -51,12 +73,22 @@ export function calculateVatAmount(grossAmount: number, vatRate = 25.5): number 
   return (amount * rate) / (100 + rate);
 }
 
+export function computeTransactionVat(
+  tx: Pick<TransactionRecord, 'amount' | 'user_decision'> & { vat_rate?: number },
+  fallbackVatRate = 25.5
+): number {
+  if (tx.user_decision !== 'Yes') return 0;
+  const rate = normalizeVatRate(tx.vat_rate, fallbackVatRate);
+  return calculateVatAmount(tx.amount, rate);
+}
+
 export function computeVatSummary(
-  transactions: Pick<
-    TransactionRecord,
-    'amount' | 'transaction_type' | 'system_suggestion' | 'user_decision'
-  >[] = [],
-  vatRate = 25.5
+  transactions: Array<
+    Pick<TransactionRecord, 'amount' | 'transaction_type' | 'system_suggestion' | 'user_decision'> & {
+      vat_rate?: number;
+    }
+  > = [],
+  defaultVatRate = 25.5
 ): VatSummaryMetrics {
   let inputVat = 0;
   let outputVat = 0;
@@ -88,7 +120,7 @@ export function computeVatSummary(
 
     if (tx.user_decision === 'Yes') {
       eligibleCount += 1;
-      const vat = calculateVatAmount(amount, vatRate);
+      const vat = computeTransactionVat(tx, defaultVatRate);
       if (tx.transaction_type === 'Debit') {
         inputVat += vat;
       } else if (tx.transaction_type === 'Credit') {

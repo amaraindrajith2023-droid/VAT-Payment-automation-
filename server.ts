@@ -6,11 +6,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
-  classifyTransaction,
+  classifyTransactionDetailed,
   computeVatSummary,
   extractCounterparty,
   normalizeTransactionType,
-  normalizeVatDecision
+  normalizeVatDecision,
+  normalizeVatRate
 } from './src/utils/vatEngine.ts';
 import type {
   CompanySettings,
@@ -35,7 +36,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     keyword TEXT NOT NULL,
     transaction_type TEXT NOT NULL CHECK (transaction_type IN ('Debit', 'Credit')),
-    vat_applicable TEXT NOT NULL CHECK (vat_applicable IN ('Yes', 'No'))
+    vat_applicable TEXT NOT NULL CHECK (vat_applicable IN ('Yes', 'No')),
+    vat_rate REAL NOT NULL DEFAULT 25.5
   );
 
   CREATE TABLE IF NOT EXISTS TRANSACTIONS (
@@ -44,6 +46,7 @@ db.exec(`
     details TEXT NOT NULL,
     transaction_type TEXT NOT NULL CHECK (transaction_type IN ('Debit', 'Credit')),
     amount REAL NOT NULL,
+    vat_rate REAL NOT NULL DEFAULT 25.5,
     system_suggestion TEXT NOT NULL CHECK (system_suggestion IN ('Yes', 'No', 'Review Required')),
     user_decision TEXT NOT NULL CHECK (user_decision IN ('Yes', 'No', 'Review Required'))
   );
@@ -64,6 +67,7 @@ db.exec(`
     details TEXT NOT NULL,
     transaction_type TEXT NOT NULL CHECK (transaction_type IN ('Debit', 'Credit')),
     amount REAL NOT NULL,
+    vat_rate REAL NOT NULL DEFAULT 25.5,
     user_decision TEXT NOT NULL CHECK (user_decision IN ('Yes', 'No', 'Review Required')),
     vat_period TEXT NOT NULL,
     archived_at TEXT NOT NULL
@@ -83,28 +87,45 @@ db.exec(`
   INSERT OR IGNORE INTO COMPANY_SETTINGS (id) VALUES (1);
 `);
 
-const DEFAULT_RULES: Array<[string, TransactionType, VatApplicableFlag]> = [
-  ['fuel', 'Debit', 'Yes'],
-  ['neste', 'Debit', 'Yes'],
-  ['elisa', 'Debit', 'Yes'],
-  ['office', 'Debit', 'Yes'],
-  ['microsoft', 'Debit', 'Yes'],
-  ['aws', 'Debit', 'Yes'],
-  ['consulting', 'Credit', 'Yes'],
-  ['invoice', 'Credit', 'Yes'],
-  ['saas', 'Credit', 'Yes'],
-  ['salary', 'Debit', 'No'],
-  ['vero', 'Debit', 'No'],
-  ['bank fee', 'Debit', 'No'],
-  ['insurance', 'Debit', 'No']
+function ensureColumn(tableName: string, columnName: string, columnDef: string): boolean {
+  const columns = db
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+  if (!columns.some((col) => col.name === columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef}`);
+    return true;
+  }
+  return false;
+}
+
+if (ensureColumn('RULES', 'vat_rate', 'REAL NOT NULL DEFAULT 25.5')) {
+  db.exec("UPDATE RULES SET vat_rate = 0.0 WHERE vat_applicable = 'No'");
+}
+ensureColumn('TRANSACTIONS', 'vat_rate', 'REAL NOT NULL DEFAULT 25.5');
+ensureColumn('HISTORICAL_TRANSACTIONS', 'vat_rate', 'REAL NOT NULL DEFAULT 25.5');
+
+const DEFAULT_RULES: Array<[string, TransactionType, VatApplicableFlag, number]> = [
+  ['fuel', 'Debit', 'Yes', 25.5],
+  ['neste', 'Debit', 'Yes', 25.5],
+  ['elisa', 'Debit', 'Yes', 25.5],
+  ['office', 'Debit', 'Yes', 25.5],
+  ['microsoft', 'Debit', 'Yes', 25.5],
+  ['aws', 'Debit', 'Yes', 25.5],
+  ['consulting', 'Credit', 'Yes', 25.5],
+  ['invoice', 'Credit', 'Yes', 25.5],
+  ['saas', 'Credit', 'Yes', 25.5],
+  ['salary', 'Debit', 'No', 0.0],
+  ['vero', 'Debit', 'No', 0.0],
+  ['bank fee', 'Debit', 'No', 0.0],
+  ['insurance', 'Debit', 'No', 0.0]
 ];
 
 function seedDefaultRules(): void {
   const insertRule = db.prepare(
-    'INSERT INTO RULES (keyword, transaction_type, vat_applicable) VALUES (?, ?, ?)'
+    'INSERT INTO RULES (keyword, transaction_type, vat_applicable, vat_rate) VALUES (?, ?, ?, ?)'
   );
-  for (const [keyword, type, vat] of DEFAULT_RULES) {
-    insertRule.run(keyword, type, vat);
+  for (const [keyword, type, vat, rate] of DEFAULT_RULES) {
+    insertRule.run(keyword, type, vat, rate);
   }
 }
 
@@ -113,10 +134,10 @@ function seedDemoWorkspace(): void {
     'INSERT INTO VATRETURNS (vat_period, vat_rate, input_vat, output_vat, vat_payable, confirmed_at) VALUES (?, ?, ?, ?, ?, ?)'
   );
   const insertHist = db.prepare(
-    'INSERT INTO HISTORICAL_TRANSACTIONS (booking_date, details, transaction_type, amount, user_decision, vat_period, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO HISTORICAL_TRANSACTIONS (booking_date, details, transaction_type, amount, vat_rate, user_decision, vat_period, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const insertTx = db.prepare(
-    'INSERT INTO TRANSACTIONS (booking_date, details, transaction_type, amount, system_suggestion, user_decision) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO TRANSACTIONS (booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision) VALUES (?, ?, ?, ?, ?, ?, ?)'
   );
 
   const returnsSeed: Array<[string, number, number, number, number, string]> = [
@@ -128,29 +149,29 @@ function seedDemoWorkspace(): void {
     insertReturn.run(...row);
   }
 
-  const archivedSeed: Array<[string, string, TransactionType, number, string, string, string]> = [
-    ['2026-08-05', 'Konecranes Oyj Consulting Invoice #1018', 'Credit', 7500.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
-    ['2026-08-12', 'Supercell SaaS Subscription Invoice #1019', 'Credit', 5000.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
-    ['2026-08-14', 'Microsoft Azure Cloud Services', 'Debit', 1420.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
-    ['2026-08-18', 'Neste Fuel Station Espoo', 'Debit', 385.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
-    ['2026-08-22', 'Elisa Corporate Fiber & Mobile', 'Debit', 842.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
-    ['2026-09-04', 'Konecranes Oyj Consulting Invoice #1025', 'Credit', 8900.0, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
-    ['2026-09-11', 'Wärtsilä SaaS Analytics Invoice #1026', 'Credit', 5578.0, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
-    ['2026-09-14', 'AWS Europe Cloud Infrastructure', 'Debit', 1950.0, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
-    ['2026-09-19', 'Staples Office Supplies Helsinki', 'Debit', 612.0, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
-    ['2026-09-25', 'September Salary Run - Engineering', 'Debit', 8200.0, 'No', '2026-09', '2026-10-11T09:30:00.000Z'],
-    ['2026-10-03', 'Konecranes Oyj Consulting Invoice #1034', 'Credit', 10200.0, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
-    ['2026-10-09', 'Supercell SaaS Subscription Invoice #1035', 'Credit', 6595.0, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
-    ['2026-10-12', 'Microsoft Azure Cloud Services', 'Debit', 2240.0, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
-    ['2026-10-17', 'Neste Fuel Station Kamppi', 'Debit', 495.0, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
-    ['2026-10-21', 'Elisa Corporate Fiber & Mobile', 'Debit', 920.0, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z']
+  const archivedSeed: Array<[string, string, TransactionType, number, number, string, string, string]> = [
+    ['2026-08-05', 'Konecranes Oyj Consulting Invoice #1018', 'Credit', 7500.0, 24.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
+    ['2026-08-12', 'Supercell SaaS Subscription Invoice #1019', 'Credit', 5000.0, 24.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
+    ['2026-08-14', 'Microsoft Azure Cloud Services', 'Debit', 1420.0, 24.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
+    ['2026-08-18', 'Neste Fuel Station Espoo', 'Debit', 385.0, 24.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
+    ['2026-08-22', 'Elisa Corporate Fiber & Mobile', 'Debit', 842.0, 24.0, 'Yes', '2026-08', '2026-09-10T10:15:00.000Z'],
+    ['2026-09-04', 'Konecranes Oyj Consulting Invoice #1025', 'Credit', 8900.0, 25.5, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
+    ['2026-09-11', 'Wärtsilä SaaS Analytics Invoice #1026', 'Credit', 5578.0, 25.5, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
+    ['2026-09-14', 'AWS Europe Cloud Infrastructure', 'Debit', 1950.0, 25.5, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
+    ['2026-09-19', 'Staples Office Supplies Helsinki', 'Debit', 612.0, 25.5, 'Yes', '2026-09', '2026-10-11T09:30:00.000Z'],
+    ['2026-09-25', 'September Salary Run - Engineering', 'Debit', 8200.0, 25.5, 'No', '2026-09', '2026-10-11T09:30:00.000Z'],
+    ['2026-10-03', 'Konecranes Oyj Consulting Invoice #1034', 'Credit', 10200.0, 25.5, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
+    ['2026-10-09', 'Supercell SaaS Subscription Invoice #1035', 'Credit', 6595.0, 25.5, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
+    ['2026-10-12', 'Microsoft Azure Cloud Services', 'Debit', 2240.0, 25.5, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
+    ['2026-10-17', 'Neste Fuel Station Kamppi', 'Debit', 495.0, 25.5, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z'],
+    ['2026-10-21', 'Elisa Corporate Fiber & Mobile', 'Debit', 920.0, 25.5, 'Yes', '2026-10', '2026-11-11T14:20:00.000Z']
   ];
   for (const row of archivedSeed) {
     insertHist.run(...row);
   }
 
   const rules = db
-    .prepare('SELECT id, keyword, transaction_type, vat_applicable FROM RULES ORDER BY id DESC')
+    .prepare('SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES ORDER BY id DESC')
     .all() as unknown as VatRule[];
 
   const activeSeed: Array<[string, string, TransactionType, number]> = [
@@ -167,8 +188,16 @@ function seedDemoWorkspace(): void {
   ];
 
   for (const [date, details, type, amount] of activeSeed) {
-    const suggestion = classifyTransaction(details, type, rules);
-    insertTx.run(date, details, type, amount, suggestion, suggestion);
+    const classified = classifyTransactionDetailed(details, type, rules, 25.5);
+    insertTx.run(
+      date,
+      details,
+      type,
+      amount,
+      classified.vatRate,
+      classified.decision,
+      classified.decision
+    );
   }
 }
 
@@ -185,7 +214,9 @@ if (ruleCount === 0 && txCount === 0 && retCount === 0 && histCount === 0) {
 
 function getAllRules(): VatRule[] {
   return db
-    .prepare('SELECT id, keyword, transaction_type, vat_applicable FROM RULES ORDER BY id DESC')
+    .prepare(
+      'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES ORDER BY id DESC'
+    )
     .all() as unknown as VatRule[];
 }
 
@@ -232,28 +263,39 @@ async function createApp() {
       const transactionType = normalizeTransactionType(body.transactionType ?? body.transaction_type);
       const vatRaw = String(body.vatApplicable ?? body.vat_applicable ?? '').trim().toLowerCase();
       const vatApplicable: VatApplicableFlag = vatRaw === 'no' ? 'No' : 'Yes';
+      const defaultSettingsRate = normalizeVatRate(getSettingsRow().vat_rate, 25.5);
+      const rawRate = body.vatRate ?? body.vat_rate;
+      const vatRate =
+        rawRate !== undefined && rawRate !== null && rawRate !== ''
+          ? normalizeVatRate(rawRate, vatApplicable === 'No' ? 0 : defaultSettingsRate)
+          : vatApplicable === 'No'
+            ? 0
+            : defaultSettingsRate;
 
       if (!keyword) {
         return res.status(400).json({ error: 'Keyword is required.' });
       }
 
       const info = db
-        .prepare('INSERT INTO RULES (keyword, transaction_type, vat_applicable) VALUES (?, ?, ?)')
-        .run(keyword, transactionType, vatApplicable);
+        .prepare(
+          'INSERT INTO RULES (keyword, transaction_type, vat_applicable, vat_rate) VALUES (?, ?, ?, ?)'
+        )
+        .run(keyword, transactionType, vatApplicable, vatRate);
 
       const pendingTx = db
         .prepare(
-          "SELECT id, details, transaction_type, user_decision FROM TRANSACTIONS WHERE system_suggestion = 'Review Required'"
+          "SELECT id, details, transaction_type, vat_rate, user_decision FROM TRANSACTIONS WHERE system_suggestion = 'Review Required'"
         )
         .all() as Array<{
         id: number;
         details: string;
         transaction_type: TransactionType;
+        vat_rate: number;
         user_decision: string;
       }>;
 
       const updateTx = db.prepare(
-        'UPDATE TRANSACTIONS SET system_suggestion = ?, user_decision = ? WHERE id = ?'
+        'UPDATE TRANSACTIONS SET system_suggestion = ?, user_decision = ?, vat_rate = ? WHERE id = ?'
       );
 
       for (const tx of pendingTx) {
@@ -262,17 +304,76 @@ async function createApp() {
           tx.transaction_type === transactionType
         ) {
           const nextDecision = tx.user_decision === 'Review Required' ? vatApplicable : tx.user_decision;
-          updateTx.run(vatApplicable, nextDecision, tx.id);
+          const nextVatRate =
+            vatApplicable === 'Yes'
+              ? vatRate
+              : normalizeVatRate(tx.vat_rate, defaultSettingsRate);
+          updateTx.run(vatApplicable, nextDecision, nextVatRate, tx.id);
         }
       }
 
       const created = db
-        .prepare('SELECT id, keyword, transaction_type, vat_applicable FROM RULES WHERE id = ?')
+        .prepare(
+          'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE id = ?'
+        )
         .get(Number(info.lastInsertRowid)) as unknown as VatRule;
 
       return res.status(201).json(created);
     } catch (err) {
       return res.status(500).json({ error: `Failed to create rule: ${(err as Error).message}` });
+    }
+  });
+
+  app.patch('/api/rules', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Valid rule id is required.' });
+      }
+
+      const existing = db
+        .prepare(
+          'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE id = ?'
+        )
+        .get(id) as unknown as VatRule | undefined;
+
+      if (!existing) {
+        return res.status(404).json({ error: 'Rule not found.' });
+      }
+
+      const keyword =
+        body.keyword !== undefined ? String(body.keyword).trim() || existing.keyword : existing.keyword;
+      const transactionType =
+        body.transactionType !== undefined || body.transaction_type !== undefined
+          ? normalizeTransactionType(body.transactionType ?? body.transaction_type)
+          : existing.transaction_type;
+      const vatApplicableRaw = body.vatApplicable ?? body.vat_applicable;
+      const vatApplicable: VatApplicableFlag =
+        vatApplicableRaw !== undefined
+          ? String(vatApplicableRaw).trim().toLowerCase() === 'no'
+            ? 'No'
+            : 'Yes'
+          : existing.vat_applicable;
+      const rawRate = body.vatRate ?? body.vat_rate;
+      const vatRate =
+        rawRate !== undefined && rawRate !== null && rawRate !== ''
+          ? normalizeVatRate(rawRate, existing.vat_rate)
+          : existing.vat_rate;
+
+      db.prepare(
+        'UPDATE RULES SET keyword = ?, transaction_type = ?, vat_applicable = ?, vat_rate = ? WHERE id = ?'
+      ).run(keyword, transactionType, vatApplicable, vatRate, id);
+
+      const updated = db
+        .prepare(
+          'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE id = ?'
+        )
+        .get(id) as unknown as VatRule;
+
+      return res.json(updated);
+    } catch (err) {
+      return res.status(500).json({ error: `Failed to update rule: ${(err as Error).message}` });
     }
   });
 
@@ -296,7 +397,7 @@ async function createApp() {
     try {
       const rows = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC, id DESC'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC, id DESC'
         )
         .all() as unknown as TransactionRecord[];
       res.json(rows);
@@ -319,8 +420,9 @@ async function createApp() {
       }
 
       const activeRules = getAllRules();
+      const defaultTxVatRate = normalizeVatRate(getSettingsRow().vat_rate, 25.5);
       const insertStmt = db.prepare(
-        'INSERT INTO TRANSACTIONS (booking_date, details, transaction_type, amount, system_suggestion, user_decision) VALUES (?, ?, ?, ?, ?, ?)'
+        'INSERT INTO TRANSACTIONS (booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision) VALUES (?, ?, ?, ?, ?, ?, ?)'
       );
 
       let inserted = 0;
@@ -339,13 +441,32 @@ async function createApp() {
           const amount = Math.abs(Number(item.amount ?? 0));
           if (!Number.isFinite(amount) || amount <= 0) continue;
 
-          const suggestion = classifyTransaction(details, transactionType, activeRules);
+          const classified = classifyTransactionDetailed(
+            details,
+            transactionType,
+            activeRules,
+            defaultTxVatRate
+          );
+          const explicitRate = item.vat_rate ?? item.vatRate;
+          const txVatRate =
+            explicitRate !== undefined && explicitRate !== null && explicitRate !== ''
+              ? normalizeVatRate(explicitRate, defaultTxVatRate)
+              : classified.vatRate;
+
           const explicitDecision = item.user_decision ?? item.userDecision;
           const userDecision = explicitDecision
             ? normalizeVatDecision(explicitDecision)
-            : suggestion;
+            : classified.decision;
 
-          insertStmt.run(bookingDate, details, transactionType, amount, suggestion, userDecision);
+          insertStmt.run(
+            bookingDate,
+            details,
+            transactionType,
+            amount,
+            txVatRate,
+            classified.decision,
+            userDecision
+          );
           inserted += 1;
         }
         db.exec('COMMIT');
@@ -360,7 +481,7 @@ async function createApp() {
 
       const updated = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC, id DESC'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC, id DESC'
         )
         .all() as unknown as TransactionRecord[];
 
@@ -376,21 +497,31 @@ async function createApp() {
 
       if (body.reclassifyAll) {
         const rules = getAllRules();
+        const defaultTxVatRate = normalizeVatRate(getSettingsRow().vat_rate, 25.5);
         const txs = db
-          .prepare('SELECT id, details, transaction_type, user_decision FROM TRANSACTIONS')
+          .prepare('SELECT id, details, transaction_type, vat_rate, user_decision FROM TRANSACTIONS')
           .all() as unknown as TransactionRecord[];
 
         const updateStmt = db.prepare(
-          'UPDATE TRANSACTIONS SET system_suggestion = ?, user_decision = ? WHERE id = ?'
+          'UPDATE TRANSACTIONS SET system_suggestion = ?, user_decision = ?, vat_rate = ? WHERE id = ?'
         );
 
         db.exec('BEGIN');
         try {
           for (const tx of txs) {
-            const suggestion = classifyTransaction(tx.details, tx.transaction_type, rules);
+            const classified = classifyTransactionDetailed(
+              tx.details,
+              tx.transaction_type,
+              rules,
+              defaultTxVatRate
+            );
             const nextDecision =
-              tx.user_decision === 'Review Required' ? suggestion : tx.user_decision;
-            updateStmt.run(suggestion, nextDecision, tx.id);
+              tx.user_decision === 'Review Required' ? classified.decision : tx.user_decision;
+            const nextVatRate =
+              classified.decision === 'Yes'
+                ? classified.vatRate
+                : normalizeVatRate(tx.vat_rate, defaultTxVatRate);
+            updateStmt.run(classified.decision, nextDecision, nextVatRate, tx.id);
           }
           db.exec('COMMIT');
         } catch (innerErr) {
@@ -406,12 +537,35 @@ async function createApp() {
         return res.status(400).json({ error: 'Valid transaction id is required.' });
       }
 
-      const userDecision = normalizeVatDecision(body.user_decision ?? body.userDecision);
-      db.prepare('UPDATE TRANSACTIONS SET user_decision = ? WHERE id = ?').run(userDecision, id);
+      const existing = db
+        .prepare(
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS WHERE id = ?'
+        )
+        .get(id) as unknown as TransactionRecord | undefined;
+
+      if (!existing) {
+        return res.status(404).json({ error: 'Transaction not found.' });
+      }
+
+      const hasDecision = body.user_decision !== undefined || body.userDecision !== undefined;
+      const hasVatRate = body.vat_rate !== undefined || body.vatRate !== undefined;
+
+      const nextDecision = hasDecision
+        ? normalizeVatDecision(body.user_decision ?? body.userDecision)
+        : existing.user_decision;
+      const nextVatRate = hasVatRate
+        ? normalizeVatRate(body.vat_rate ?? body.vatRate, existing.vat_rate ?? 25.5)
+        : existing.vat_rate ?? 25.5;
+
+      db.prepare('UPDATE TRANSACTIONS SET user_decision = ?, vat_rate = ? WHERE id = ?').run(
+        nextDecision,
+        nextVatRate,
+        id
+      );
 
       const updated = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, system_suggestion, user_decision FROM TRANSACTIONS WHERE id = ?'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS WHERE id = ?'
         )
         .get(id) as unknown as TransactionRecord;
 
@@ -496,7 +650,7 @@ async function createApp() {
     try {
       const rows = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, user_decision, vat_period, archived_at FROM HISTORICAL_TRANSACTIONS ORDER BY archived_at DESC, booking_date DESC, id DESC'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, user_decision, vat_period, archived_at FROM HISTORICAL_TRANSACTIONS ORDER BY archived_at DESC, booking_date DESC, id DESC'
         )
         .all() as unknown as HistoricalTransactionRecord[];
       res.json(rows);
@@ -537,8 +691,8 @@ async function createApp() {
       db.exec('BEGIN');
       try {
         db.prepare(
-          `INSERT INTO HISTORICAL_TRANSACTIONS (booking_date, details, transaction_type, amount, user_decision, vat_period, archived_at)
-           SELECT booking_date, details, transaction_type, amount, user_decision, ?, ? FROM TRANSACTIONS`
+          `INSERT INTO HISTORICAL_TRANSACTIONS (booking_date, details, transaction_type, amount, vat_rate, user_decision, vat_period, archived_at)
+           SELECT booking_date, details, transaction_type, amount, vat_rate, user_decision, ?, ? FROM TRANSACTIONS`
         ).run(vatPeriod, archivedAt);
         db.prepare('DELETE FROM TRANSACTIONS').run();
         db.exec('COMMIT');
@@ -681,7 +835,7 @@ async function createApp() {
       const rules = getAllRules();
       const transactions = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC'
         )
         .all() as unknown as TransactionRecord[];
       const vatReturns = db
@@ -691,7 +845,7 @@ async function createApp() {
         .all() as unknown as VatReturnRecord[];
       const historical = db
         .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, user_decision, vat_period, archived_at FROM HISTORICAL_TRANSACTIONS ORDER BY booking_date DESC'
+          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, user_decision, vat_period, archived_at FROM HISTORICAL_TRANSACTIONS ORDER BY booking_date DESC'
         )
         .all() as unknown as HistoricalTransactionRecord[];
 

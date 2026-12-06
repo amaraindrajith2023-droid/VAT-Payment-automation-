@@ -57,10 +57,12 @@ export default function Settings({
     keyword: string;
     transactionType: TransactionType;
     vatApplicable: VatApplicableFlag;
+    vatRate: string;
   }>({
     keyword: '',
     transactionType: 'Debit',
-    vatApplicable: 'Yes'
+    vatApplicable: 'Yes',
+    vatRate: '25.5'
   });
   const [addingRule, setAddingRule] = useState(false);
 
@@ -97,14 +99,21 @@ export default function Settings({
     setAddingRule(true);
     setBanner(null);
     try {
+      const parsedRate = Number(newRule.vatRate);
       await api.createRule({
         keyword: newRule.keyword.trim(),
         transactionType: newRule.transactionType,
-        vatApplicable: newRule.vatApplicable
+        vatApplicable: newRule.vatApplicable,
+        vatRate: Number.isFinite(parsedRate) ? parsedRate : 25.5
       });
       await api.reclassifyTransactions();
       await onReloadAll();
-      setNewRule({ keyword: '', transactionType: 'Debit', vatApplicable: 'Yes' });
+      setNewRule({
+        keyword: '',
+        transactionType: 'Debit',
+        vatApplicable: 'Yes',
+        vatRate: '25.5'
+      });
       setBanner({
         type: 'success',
         message: 'Classification rule added and pending transactions updated.'
@@ -113,6 +122,20 @@ export default function Settings({
       setBanner({ type: 'error', message: (err as Error).message });
     } finally {
       setAddingRule(false);
+    }
+  }
+
+  async function handleRuleRateChange(rule: VatRule, nextRate: number) {
+    try {
+      await api.updateRule({ id: rule.id, vatRate: nextRate });
+      await api.reclassifyTransactions();
+      await onReloadAll();
+      setBanner({
+        type: 'success',
+        message: `Updated VAT rate for rule "${rule.keyword}" to ${nextRate.toFixed(1)}%.`
+      });
+    } catch (err) {
+      setBanner({ type: 'error', message: (err as Error).message });
     }
   }
 
@@ -343,14 +366,34 @@ export default function Settings({
             <select
               aria-label="New rule VAT applicability"
               value={newRule.vatApplicable}
-              onChange={(e) =>
-                setNewRule({ ...newRule, vatApplicable: e.target.value as VatApplicableFlag })
-              }
+              onChange={(e) => {
+                const nextVat = e.target.value as VatApplicableFlag;
+                setNewRule({
+                  ...newRule,
+                  vatApplicable: nextVat,
+                  vatRate: nextVat === 'No' ? '0.0' : newRule.vatRate === '0.0' ? '25.5' : newRule.vatRate
+                });
+              }}
               className="px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white"
             >
               <option value="Yes">VAT = Yes</option>
               <option value="No">VAT = No</option>
             </select>
+            <div className="relative">
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                aria-label="New rule VAT rate percentage"
+                value={newRule.vatRate}
+                onChange={(e) => setNewRule({ ...newRule, vatRate: e.target.value })}
+                className="w-24 pl-3 pr-7 py-2 rounded-lg border border-slate-200 text-sm font-mono tabular-nums bg-white"
+              />
+              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">
+                %
+              </span>
+            </div>
             <button
               type="submit"
               disabled={addingRule}
@@ -370,46 +413,68 @@ export default function Settings({
                 <th className="py-3 px-5">Keyword</th>
                 <th className="py-3 px-5">Transaction Type</th>
                 <th className="py-3 px-5">VAT Applicable</th>
+                <th className="py-3 px-5">VAT Rate</th>
                 <th className="py-3 px-5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {rules.map((rule) => (
-                <tr key={rule.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-5 text-xs text-slate-400 tabular-nums font-mono">
-                    #{rule.id}
-                  </td>
-                  <td className="py-3 px-5 font-semibold text-slate-900">{rule.keyword}</td>
-                  <td className="py-3 px-5 text-xs font-semibold">
-                    <span
-                      className={
-                        rule.transaction_type === 'Credit' ? 'text-[#1976d2]' : 'text-slate-700'
-                      }
-                    >
-                      {rule.transaction_type}
-                    </span>
-                  </td>
-                  <td className="py-3 px-5 text-xs font-semibold">
-                    <span
-                      className={
-                        rule.vat_applicable === 'Yes' ? 'text-[#2e7d32]' : 'text-slate-600'
-                      }
-                    >
-                      {rule.vat_applicable}
-                    </span>
-                  </td>
-                  <td className="py-3 px-5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteRule(rule.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {rules.map((rule) => {
+                const rateVal = Number(rule.vat_rate ?? (rule.vat_applicable === 'No' ? 0 : 25.5));
+                const presetRates = [25.5, 14.0, 10.0, 0.0];
+                const rateOptions = presetRates.includes(rateVal)
+                  ? presetRates
+                  : [rateVal, ...presetRates];
+                return (
+                  <tr key={rule.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-5 text-xs text-slate-400 tabular-nums font-mono">
+                      #{rule.id}
+                    </td>
+                    <td className="py-3 px-5 font-semibold text-slate-900">{rule.keyword}</td>
+                    <td className="py-3 px-5 text-xs font-semibold">
+                      <span
+                        className={
+                          rule.transaction_type === 'Credit' ? 'text-[#1976d2]' : 'text-slate-700'
+                        }
+                      >
+                        {rule.transaction_type}
+                      </span>
+                    </td>
+                    <td className="py-3 px-5 text-xs font-semibold">
+                      <span
+                        className={
+                          rule.vat_applicable === 'Yes' ? 'text-[#2e7d32]' : 'text-slate-600'
+                        }
+                      >
+                        {rule.vat_applicable}
+                      </span>
+                    </td>
+                    <td className="py-3 px-5">
+                      <select
+                        aria-label={`VAT rate for rule ${rule.keyword}`}
+                        value={rateVal}
+                        onChange={(e) => handleRuleRateChange(rule, Number(e.target.value))}
+                        className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-800 font-mono tabular-nums"
+                      >
+                        {rateOptions.map((r) => (
+                          <option key={r} value={r}>
+                            {r.toFixed(1)}%
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3 px-5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRule(rule.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

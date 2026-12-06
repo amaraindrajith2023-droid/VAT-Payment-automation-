@@ -17,7 +17,7 @@ import {
 import { TrendingUp, ArrowLeftRight, PieChart as PieIcon, Wallet } from 'lucide-react';
 import KpiCard from '../components/KpiCard.tsx';
 import { formatCurrency } from '../utils/formatters.ts';
-import { extractCounterparty } from '../utils/vatEngine.ts';
+import { computeVatSummary, extractCounterparty } from '../utils/vatEngine.ts';
 import type {
   HistoricalTransactionRecord,
   TransactionRecord,
@@ -55,13 +55,31 @@ export default function BusinessIntelligence({
       });
     }
 
-    const monthlyVolumeMap = new Map<string, { period: string; debit: number; credit: number }>();
+    const monthlyVolumeMap = new Map<
+      string,
+      { period: string; debit: number; credit: number; txs: TransactionRecord[] }
+    >();
     for (const tx of combined) {
       const month = String(tx.booking_date || '').slice(0, 7) || 'Current';
-      const entry = monthlyVolumeMap.get(month) || { period: month, debit: 0, credit: 0 };
+      const entry = monthlyVolumeMap.get(month) || {
+        period: month,
+        debit: 0,
+        credit: 0,
+        txs: []
+      };
       const amt = Math.abs(Number(tx.amount || 0));
       if (tx.transaction_type === 'Debit') entry.debit += amt;
       else entry.credit += amt;
+      entry.txs.push({
+        id: tx.id,
+        booking_date: tx.booking_date,
+        details: tx.details,
+        transaction_type: tx.transaction_type,
+        amount: tx.amount,
+        vat_rate: tx.vat_rate,
+        system_suggestion: 'system_suggestion' in tx ? tx.system_suggestion : tx.user_decision,
+        user_decision: tx.user_decision
+      });
       monthlyVolumeMap.set(month, entry);
     }
 
@@ -69,13 +87,12 @@ export default function BusinessIntelligence({
     // Include active monthly estimates alongside filed returns if not already filed
     for (const [month, vol] of monthlyVolumeMap.entries()) {
       if (!periodMap.has(month)) {
-        const inputVat = (vol.debit * rate) / (100 + rate);
-        const outputVat = (vol.credit * rate) / (100 + rate);
+        const monthVat = computeVatSummary(vol.txs, rate);
         periodMap.set(month, {
           period: month,
-          inputVat: Number(inputVat.toFixed(2)),
-          outputVat: Number(outputVat.toFixed(2)),
-          netVat: Number((outputVat - inputVat).toFixed(2))
+          inputVat: Number(monthVat.inputVat.toFixed(2)),
+          outputVat: Number(monthVat.outputVat.toFixed(2)),
+          netVat: Number(monthVat.vatPayable.toFixed(2))
         });
       }
     }
