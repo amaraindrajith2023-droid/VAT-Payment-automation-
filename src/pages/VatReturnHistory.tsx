@@ -206,6 +206,7 @@ export default function VatReturnHistory({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
+                <th className="py-3 px-4 text-center whitespace-nowrap">Seq #</th>
                 <th className="py-3 px-5">Booking Date</th>
                 <th className="py-3 px-5">Description</th>
                 <th className="py-3 px-5">Type</th>
@@ -220,16 +221,19 @@ export default function VatReturnHistory({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredArchive.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-500">
+                  <td colSpan={10} className="py-12 text-center text-slate-500">
                     No archived records match your current filters.
                   </td>
                 </tr>
               ) : (
-                filteredArchive.map((tx) => {
+                filteredArchive.map((tx, idx) => {
                   const txRate = normalizeVatRate(tx.vat_rate, 25.5);
                   const txVat = computeTransactionVat(tx, txRate);
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 text-center text-xs font-semibold text-slate-500 tabular-nums font-mono">
+                        {idx + 1}
+                      </td>
                       <td className="py-3 px-5 text-xs text-slate-600 tabular-nums font-mono">
                         {formatDate(tx.booking_date)}
                       </td>

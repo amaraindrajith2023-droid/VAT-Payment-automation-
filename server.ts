@@ -244,6 +244,10 @@ function getSettingsRow(): CompanySettings {
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', runtime: 'node-express', storage: 'sqlite' });
@@ -276,9 +280,16 @@ async function createApp() {
             ? 0
             : defaultSettingsRate;
 
+      const sourceTransactionId = Number(body.sourceTransactionId ?? body.source_transaction_id ?? 0);
+
       if (!keyword) {
         return res.status(400).json({ error: 'Keyword is required.' });
       }
+
+      db.prepare('DELETE FROM RULES WHERE LOWER(keyword) = LOWER(?) AND transaction_type = ?').run(
+        keyword,
+        transactionType
+      );
 
       const info = db
         .prepare(
@@ -288,13 +299,14 @@ async function createApp() {
 
       const pendingTx = db
         .prepare(
-          "SELECT id, details, transaction_type, vat_rate, user_decision FROM TRANSACTIONS WHERE system_suggestion = 'Review Required'"
+          'SELECT id, details, transaction_type, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS'
         )
         .all() as Array<{
         id: number;
         details: string;
         transaction_type: TransactionType;
         vat_rate: number;
+        system_suggestion: string;
         user_decision: string;
       }>;
 
@@ -303,11 +315,14 @@ async function createApp() {
       );
 
       for (const tx of pendingTx) {
-        if (
+        const isSource = Number.isInteger(sourceTransactionId) && sourceTransactionId > 0 && tx.id === sourceTransactionId;
+        const matchesKeyword =
           tx.details.toLowerCase().includes(keyword.toLowerCase()) &&
-          tx.transaction_type === transactionType
-        ) {
-          const nextDecision = tx.user_decision === 'Review Required' ? vatApplicable : tx.user_decision;
+          tx.transaction_type === transactionType;
+
+        if ((matchesKeyword && tx.system_suggestion === 'Review Required') || isSource) {
+          const nextDecision =
+            isSource || tx.user_decision === 'Review Required' ? vatApplicable : tx.user_decision;
           const nextVatRate =
             vatApplicable === 'Yes'
               ? vatRate

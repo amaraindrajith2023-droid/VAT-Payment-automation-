@@ -39,8 +39,10 @@ export default function App() {
   >([]);
   const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
 
-  const loadAllData = useCallback(async () => {
-    setLoading(true);
+  const loadAllData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [rulesRes, txRes, returnsRes, histRes, settingsRes] = await Promise.all([
@@ -59,13 +61,23 @@ export default function App() {
     } catch (err) {
       setError((err as Error).message || 'Unable to connect to VATFlow API.');
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
+
+  const handleNavigate = useCallback(
+    (page: PageId) => {
+      setActivePage(page);
+      void loadAllData(true);
+    },
+    [loadAllData]
+  );
 
   const pendingCount = useMemo(
     () => transactions.filter((t) => t.user_decision === 'Review Required').length,
@@ -77,12 +89,12 @@ export default function App() {
   return (
     <Layout
       activePage={activePage}
-      onNavigate={setActivePage}
+      onNavigate={handleNavigate}
       companyName={settings?.company_name}
       vatRate={vatRate}
       pendingCount={pendingCount}
       loading={loading}
-      onRefresh={loadAllData}
+      onRefresh={() => loadAllData(false)}
     >
       {error && (
         <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 flex items-center justify-between gap-4">
@@ -91,7 +103,7 @@ export default function App() {
           </span>
           <button
             type="button"
-            onClick={loadAllData}
+            onClick={() => loadAllData(false)}
             className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold shrink-0"
           >
             Retry
@@ -106,7 +118,7 @@ export default function App() {
           vatReturns={vatReturns}
           rules={rules}
           vatRate={vatRate}
-          onNavigate={setActivePage}
+          onNavigate={handleNavigate}
         />
       )}
 
@@ -114,7 +126,8 @@ export default function App() {
         <VatProcessingCentre
           transactions={transactions}
           vatRate={vatRate}
-          onReloadAll={loadAllData}
+          onReloadAll={() => loadAllData(true)}
+          onOpenRulesSettings={() => handleNavigate('settings')}
         />
       )}
 
@@ -151,7 +164,7 @@ export default function App() {
           transactions={transactions}
           historicalTransactions={historicalTransactions}
           vatReturns={vatReturns}
-          onReloadAll={loadAllData}
+          onReloadAll={() => loadAllData(true)}
         />
       )}
     </Layout>

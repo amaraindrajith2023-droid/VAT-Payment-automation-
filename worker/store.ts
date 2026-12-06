@@ -323,6 +323,15 @@ export class D1VatStore implements VatStore {
           ? 0
           : defaultSettingsRate;
 
+    const sourceTransactionId = Number(
+      body.sourceTransactionId ?? body.source_transaction_id ?? 0
+    );
+
+    await this.db
+      .prepare('DELETE FROM RULES WHERE LOWER(keyword) = LOWER(?) AND transaction_type = ?')
+      .bind(keyword, transactionType)
+      .run();
+
     const insertRes = await this.db
       .prepare(
         'INSERT INTO RULES (keyword, transaction_type, vat_applicable, vat_rate) VALUES (?, ?, ?, ?)'
@@ -332,13 +341,14 @@ export class D1VatStore implements VatStore {
 
     const pendingRes = await this.db
       .prepare(
-        "SELECT id, details, transaction_type, vat_rate, user_decision FROM TRANSACTIONS WHERE system_suggestion = 'Review Required'"
+        'SELECT id, details, transaction_type, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS'
       )
       .all<{
         id: number;
         details: string;
         transaction_type: TransactionType;
         vat_rate: number;
+        system_suggestion: string;
         user_decision: string;
       }>();
 
@@ -347,12 +357,17 @@ export class D1VatStore implements VatStore {
     );
     const updates: D1PreparedStatement[] = [];
     for (const tx of pendingRes.results ?? []) {
-      if (
+      const isSource =
+        Number.isInteger(sourceTransactionId) &&
+        sourceTransactionId > 0 &&
+        tx.id === sourceTransactionId;
+      const matchesKeyword =
         tx.details.toLowerCase().includes(keyword.toLowerCase()) &&
-        tx.transaction_type === transactionType
-      ) {
+        tx.transaction_type === transactionType;
+
+      if ((matchesKeyword && tx.system_suggestion === 'Review Required') || isSource) {
         const nextDecision =
-          tx.user_decision === 'Review Required' ? vatApplicable : tx.user_decision;
+          isSource || tx.user_decision === 'Review Required' ? vatApplicable : tx.user_decision;
         const nextVatRate =
           vatApplicable === 'Yes'
             ? vatRate
@@ -833,6 +848,18 @@ class MemoryVatStore implements VatStore {
           ? 0
           : defaultSettingsRate;
 
+    const sourceTransactionId = Number(
+      body.sourceTransactionId ?? body.source_transaction_id ?? 0
+    );
+
+    this.rules = this.rules.filter(
+      (r) =>
+        !(
+          r.keyword.toLowerCase() === keyword.toLowerCase() &&
+          r.transaction_type === transactionType
+        )
+    );
+
     const created: VatRule = {
       id: this.nextRuleId++,
       keyword,
@@ -843,13 +870,17 @@ class MemoryVatStore implements VatStore {
     this.rules.push(created);
 
     for (const tx of this.transactions) {
-      if (
-        tx.system_suggestion === 'Review Required' &&
+      const isSource =
+        Number.isInteger(sourceTransactionId) &&
+        sourceTransactionId > 0 &&
+        tx.id === sourceTransactionId;
+      const matchesKeyword =
         tx.details.toLowerCase().includes(keyword.toLowerCase()) &&
-        tx.transaction_type === transactionType
-      ) {
+        tx.transaction_type === transactionType;
+
+      if ((matchesKeyword && tx.system_suggestion === 'Review Required') || isSource) {
         tx.system_suggestion = vatApplicable;
-        if (tx.user_decision === 'Review Required') {
+        if (isSource || tx.user_decision === 'Review Required') {
           tx.user_decision = vatApplicable;
         }
         tx.vat_rate =

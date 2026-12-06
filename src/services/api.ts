@@ -13,6 +13,7 @@ const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
+    cache: 'no-store',
     ...options,
     headers: {
       ...(options.body ? JSON_HEADERS : {}),
@@ -46,6 +47,7 @@ export const api = {
     transactionType: TransactionType;
     vatApplicable: VatApplicableFlag;
     vatRate?: number;
+    sourceTransactionId?: number;
   }) =>
     request<VatRule>('/api/rules', {
       method: 'POST',

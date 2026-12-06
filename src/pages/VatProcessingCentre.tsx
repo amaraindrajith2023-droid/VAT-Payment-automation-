@@ -41,12 +41,14 @@ interface VatProcessingCentreProps {
   transactions: TransactionRecord[];
   vatRate: number;
   onReloadAll: () => Promise<void>;
+  onOpenRulesSettings?: () => void;
 }
 
 export default function VatProcessingCentre({
   transactions,
   vatRate,
-  onReloadAll
+  onReloadAll,
+  onOpenRulesSettings
 }: VatProcessingCentreProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bottomScrollRef = useRef<HTMLDivElement | null>(null);
@@ -58,11 +60,11 @@ export default function VatProcessingCentre({
   const [dragActive, setDragActive] = useState(false);
   const [importing, setImporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const veroPortalLinkRef = useRef<HTMLAnchorElement | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
     message: string;
     veroLink?: boolean;
+    rulesLink?: boolean;
   } | null>(null);
   const [submissionConfirmation, setSubmissionConfirmation] = useState<{
     period: string;
@@ -71,7 +73,6 @@ export default function VatProcessingCentre({
     outputVat: number;
     vatPayable: number;
   } | null>(null);
-  const [veroCountdown, setVeroCountdown] = useState<number | null>(null);
   const [validationResult, setValidationResult] = useState<{
     valid: boolean;
     message: string;
@@ -160,19 +161,6 @@ export default function VatProcessingCentre({
       window.removeEventListener('resize', measure);
     };
   }, [filteredTransactions.length]);
-
-  useEffect(() => {
-    if (veroCountdown === null) return;
-    if (veroCountdown === 0) {
-      veroPortalLinkRef.current?.click();
-      setVeroCountdown(null);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setVeroCountdown((prev) => (prev !== null && prev > 0 ? prev - 1 : null));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [veroCountdown]);
 
   function handleBottomScroll() {
     if (syncingScrollRef.current === 'table') {
@@ -309,15 +297,18 @@ export default function VatProcessingCentre({
         keyword: ruleKeyword.trim(),
         transactionType: ruleType,
         vatApplicable: ruleVat,
-        vatRate: parsedRate
+        vatRate: parsedRate,
+        sourceTransactionId: ruleModalTx?.id
       });
       await api.reclassifyTransactions();
       await onReloadAll();
       setRuleModalTx(null);
       setStatusBanner({
         type: 'success',
-        message: `Rule "${ruleKeyword.trim()}" (${ruleType} · VAT ${ruleVat} · ${parsedRate.toFixed(1)}%) saved and applied to pending items.`
+        rulesLink: true,
+        message: `Rule "${ruleKeyword.trim()}" (${ruleType} · VAT ${ruleVat} · ${parsedRate.toFixed(1)}%) saved to Classification Rules Master Table and applied.`
       });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setStatusBanner({ type: 'error', message: (err as Error).message });
     } finally {
@@ -414,12 +405,11 @@ export default function VatProcessingCentre({
         outputVat: submittedOutputVat,
         vatPayable: submittedVatPayable
       });
-      setVeroCountdown(2);
 
       setStatusBanner({
         type: 'success',
         veroLink: true,
-        message: `Transactions successfully submitted: VAT Return for ${vatPeriod} (${archivedCount} transactions) archived. Opening Vero MyTax portal.`
+        message: `Transactions successfully submitted: VAT Return for ${vatPeriod} (${archivedCount} transactions) archived. Click Open Vero MyTax when ready to file.`
       });
     } catch (err) {
       setStatusBanner({ type: 'error', message: (err as Error).message });
@@ -458,6 +448,15 @@ export default function VatProcessingCentre({
             <span>{statusBanner.message}</span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
+            {statusBanner.rulesLink && onOpenRulesSettings && (
+              <button
+                type="button"
+                onClick={onOpenRulesSettings}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/60 text-[#2e7d32] text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <span>View Rules Master Table</span>
+              </button>
+            )}
             {statusBanner.veroLink && (
               <a
                 href="https://www.vero.fi/en/e-file/mytax/"
@@ -629,9 +628,10 @@ export default function VatProcessingCentre({
             onWheel={handleTableWheel}
             className="overflow-x-hidden"
           >
-            <table className="w-full min-w-[960px] text-left border-collapse">
+            <table className="w-full min-w-[1020px] text-left border-collapse">
               <thead className="bg-slate-50 shadow-[inset_0_-1px_0_0_#e2e8f0]">
                 <tr className="text-xs font-semibold text-slate-500">
+                  <th className="py-3 px-3 whitespace-nowrap text-center">Seq #</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Booking Date</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Description</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Debit/Credit</th>
@@ -646,7 +646,7 @@ export default function VatProcessingCentre({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredTransactions.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-14 text-center text-slate-500">
+                    <td colSpan={10} className="py-14 text-center text-slate-500">
                       <FileSpreadsheet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <p className="font-semibold text-slate-700">No transactions in current view</p>
                       <p className="text-xs text-slate-400 mt-1">
@@ -655,7 +655,7 @@ export default function VatProcessingCentre({
                     </td>
                   </tr>
                 ) : (
-                  filteredTransactions.map((tx) => {
+                  filteredTransactions.map((tx, idx) => {
                     const isReview = tx.user_decision === 'Review Required';
                     const txRate = normalizeVatRate(tx.vat_rate, 25.5);
                     const txVatAmount = computeTransactionVat(tx, 25.5);
@@ -665,6 +665,9 @@ export default function VatProcessingCentre({
                       : [txRate, ...presetRates];
                     return (
                       <tr key={tx.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 whitespace-nowrap text-center text-slate-500 tabular-nums font-mono text-xs font-semibold">
+                          {idx + 1}
+                        </td>
                         <td className="py-3 px-4 whitespace-nowrap text-slate-600 tabular-nums font-mono text-xs">
                           {formatDate(tx.booking_date)}
                         </td>
@@ -1209,10 +1212,7 @@ export default function VatProcessingCentre({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setVeroCountdown(null);
-                  setSubmissionConfirmation(null);
-                }}
+                onClick={() => setSubmissionConfirmation(null)}
                 aria-label="Close confirmation"
                 className="p-1 text-slate-400 hover:text-slate-600"
               >
@@ -1252,28 +1252,22 @@ export default function VatProcessingCentre({
             </div>
 
             <p className="text-xs text-slate-500">
-              {veroCountdown !== null
-                ? `Opening Vero MyTax portal in ${veroCountdown}s...`
-                : 'Proceed to Vero MyTax in the new tab to complete official Finnish e-filing.'}
+              Click <span className="font-semibold text-slate-700">Open Vero MyTax Portal</span>{' '}
+              below whenever you are ready to complete official Finnish e-filing.
             </p>
 
             <div className="pt-1 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  setVeroCountdown(null);
-                  setSubmissionConfirmation(null);
-                }}
+                onClick={() => setSubmissionConfirmation(null)}
                 className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
               >
                 Close
               </button>
               <a
-                ref={veroPortalLinkRef}
                 href="https://www.vero.fi/en/e-file/mytax/"
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => setVeroCountdown(null)}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#2e7d32] hover:bg-emerald-800 text-xs font-semibold text-white transition-colors"
               >
                 <span>Open Vero MyTax Portal</span>
