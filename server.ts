@@ -3,12 +3,9 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   classifyTransactionDetailed,
-  computeVatSummary,
-  extractCounterparty,
   normalizeTransactionType,
   normalizeVatDecision,
   normalizeVatRate
@@ -829,130 +826,6 @@ async function createApp() {
       return res
         .status(500)
         .json({ error: `Maintenance operation failed: ${(err as Error).message}` });
-    }
-  });
-
-  // ============================================================
-  // VAT INTELLIGENCE ASSISTANT API (SERVER-SIDE GEMINI)
-  // ============================================================
-  app.post('/api/assistant', async (req, res) => {
-    try {
-      const question = String((req.body as { question?: string })?.question ?? '').trim();
-      if (!question) {
-        return res.status(400).json({ error: 'Please provide a question for the assistant.' });
-      }
-
-      const primaryKey = process.env.GEMINI_API_KEY?.trim();
-      const fallbackKey = process.env.VATFLOW_GEMINI_API_KEY?.trim();
-      const apiKey =
-        primaryKey && primaryKey !== 'MY_GEMINI_API_KEY' ? primaryKey : fallbackKey;
-      if (!apiKey) {
-        return res.status(400).json({
-          error:
-            'GEMINI_API_KEY is not configured. Select a key in GEMINI_API_KEY or add VATFLOW_GEMINI_API_KEY in Settings > Secrets.'
-        });
-      }
-
-      const settings = getSettingsRow();
-      const rules = getAllRules();
-      const transactions = db
-        .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, system_suggestion, user_decision FROM TRANSACTIONS ORDER BY booking_date DESC'
-        )
-        .all() as unknown as TransactionRecord[];
-      const vatReturns = db
-        .prepare(
-          'SELECT id, vat_period, vat_rate, input_vat, output_vat, vat_payable, confirmed_at FROM VATRETURNS ORDER BY vat_period DESC'
-        )
-        .all() as unknown as VatReturnRecord[];
-      const historical = db
-        .prepare(
-          'SELECT id, booking_date, details, transaction_type, amount, vat_rate, user_decision, vat_period, archived_at FROM HISTORICAL_TRANSACTIONS ORDER BY booking_date DESC'
-        )
-        .all() as unknown as HistoricalTransactionRecord[];
-
-      const activeSummary = computeVatSummary(transactions, settings.vat_rate);
-      const combined = [...transactions, ...historical];
-
-      const supplierTotals = new Map<string, number>();
-      const customerTotals = new Map<string, number>();
-      for (const tx of combined) {
-        const amt = Math.abs(Number(tx.amount || 0));
-        const party = extractCounterparty(tx.details);
-        if (tx.transaction_type === 'Debit') {
-          supplierTotals.set(party, (supplierTotals.get(party) || 0) + amt);
-        } else {
-          customerTotals.set(party, (customerTotals.get(party) || 0) + amt);
-        }
-      }
-
-      const topSuppliers = Array.from(supplierTotals.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 5)
-        .map(([name, total]) => ({ name, totalEur: Number(total.toFixed(2)) }));
-
-      const topCustomers = Array.from(customerTotals.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 5)
-        .map(([name, total]) => ({ name, totalEur: Number(total.toFixed(2)) }));
-
-      const highestVatReturn =
-        vatReturns.length > 0
-          ? [...vatReturns].sort((a, b) => Number(b.vat_payable) - Number(a.vat_payable))[0]
-          : null;
-
-      const contextPayload = {
-        company: settings,
-        activeQueueSummary: {
-          transactionsProcessed: activeSummary.total,
-          automaticallyClassified: activeSummary.autoClassifiedCount,
-          pendingReview: activeSummary.pendingReviewCount,
-          vatEligible: activeSummary.eligibleCount,
-          nonVatTransactions: activeSummary.nonVatCount,
-          recoverableVatInputEur: Number(activeSummary.inputVat.toFixed(2)),
-          collectedVatOutputEur: Number(activeSummary.outputVat.toFixed(2)),
-          netVatLiabilityEur: Number(activeSummary.vatPayable.toFixed(2)),
-          autoMatchRatePercent: Number(activeSummary.autoMatchRate.toFixed(1)),
-          vatRecoveryRatioPercent: Number(activeSummary.vatRecoveryRatio.toFixed(1))
-        },
-        filedVatReturnsCount: vatReturns.length,
-        latestVatReturn: vatReturns[0] ?? null,
-        highestVatReturn,
-        vatReturns,
-        archivedRecordsCount: historical.length,
-        classificationRulesCount: rules.length,
-        topSuppliers,
-        topCustomers,
-        recentActiveTransactions: transactions.slice(0, 25)
-      };
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build'
-          }
-        }
-      });
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Live VATFlow Database Snapshot (JSON):\n${JSON.stringify(contextPayload, null, 2)}\n\nUser Question: ${question}`,
-        config: {
-          systemInstruction:
-            'You are the VATFlow AI Intelligence Assistant for Finnish VAT compliance and Vero reporting. Answer concisely, accurately, and strictly using the provided Live VATFlow Database Snapshot. Format currency in EUR (e.g. €1,234.56) and percentages to 1 decimal place. If data is empty for a requested metric, state that clearly and suggest the next step inside VATFlow AI. Never invent figures not present in the snapshot.'
-        }
-      });
-
-      const answerText = response.text?.trim();
-      if (!answerText) {
-        return res.status(502).json({ error: 'Assistant returned an empty response.' });
-      }
-
-      return res.json({ answer: answerText, model: 'gemini-4-hydrogen' });
-    } catch (err) {
-      const message = (err as Error).message || 'Assistant request failed.';
-      return res.status(500).json({ error: message });
     }
   });
 

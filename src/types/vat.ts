@@ -74,5 +74,4 @@ export type PageId =
   | 'processing'
   | 'history'
   | 'bi'
-  | 'assistant'
   | 'settings';

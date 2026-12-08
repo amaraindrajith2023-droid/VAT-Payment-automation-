@@ -25,7 +25,7 @@
 ├── cloudflare/
 │   └── d1-schema.sql         # Cloudflare D1 SQLite schema
 ├── worker/
-│   ├── index.ts              # Cloudflare Worker /api/* router & Gemini assistant
+│   ├── index.ts              # Cloudflare Worker /api/* router
 │   ├── store.ts              # Cloudflare D1 & fallback storage layer
 │   └── types.ts              # Cloudflare Worker & D1 binding types
 ├── index.html                # HTML entry point & Google Fonts
@@ -33,7 +33,7 @@
 ├── package.json              # Dependencies and npm scripts
 ├── .env.example              # Environment variable template
 └── src/
-    ├── App.tsx               # Root application state & 6-page navigation
+    ├── App.tsx               # Root application state & 5-page navigation
     ├── main.tsx              # React DOM mount
     ├── index.css             # Tailwind CSS v4 & typography variables
     ├── components/
@@ -45,7 +45,6 @@
     │   ├── VatProcessingCentre.tsx
     │   ├── VatReturnHistory.tsx
     │   ├── BusinessIntelligence.tsx
-    │   ├── VatIntelligenceAssistant.tsx
     │   └── Settings.tsx
     ├── services/
     │   └── api.ts            # Typed frontend REST API client
@@ -63,7 +62,6 @@
 
 - **Node.js v22+** (required for built-in `node:sqlite` support)
 - **npm**
-- **Gemini API Key** (required for the **VAT Intelligence Assistant** page)
 
 ---
 
@@ -74,23 +72,19 @@
 npm install
 ```
 
-### 2. Configure `GEMINI_API_KEY`
-- **In Google AI Studio**: Open **Settings > Secrets** in the workspace toolbar, add `GEMINI_API_KEY`, paste your key, and save.
-- **Locally**: Copy `.env.example` to `.env` and set `GEMINI_API_KEY="your_api_key_here"`.
-
-### 3. Start in Development Mode
+### 2. Start in Development Mode
 ```bash
 npm run dev
 ```
 This launches `tsx server.ts` on `http://localhost:3000` with Vite middleware attached. On first run, `server.ts` automatically creates `vatflow.db` and seeds default Finnish VAT rules (`25.5%`) and sample records.
 
-### 4. Type-Check & Build for Production
+### 3. Type-Check & Build for Production
 ```bash
 npm run lint
 npm run build
 ```
 
-### 5. Run Production Build
+### 4. Run Production Build
 ```bash
 NODE_ENV=production npm start
 ```
@@ -106,12 +100,11 @@ NODE_ENV=production npm start
    - Click **Validate Transactions**, verify zero `Review Required` rows remain, and click **Submit VAT Return** to save the return, archive transactions, and open **Vero MyTax**.
 3. **VAT Return History**: Review submitted VAT returns, export history to CSV, and filter locked **Archived Records**.
 4. **Business Intelligence**: Inspect **Monthly VAT Trend** (Line Chart), **Debit vs Credit** (Bar Chart), and **Supplier Distribution** (Pie Chart).
-5. **VAT Intelligence Assistant**: Use quick prompts or ask custom questions about returns, suppliers, customers, auto-match rate, and recovery ratio.
-6. **Settings**: Edit Finnish company information, select VAT rate presets (`25.5%`, `14.0%`, `10.0%`, `0.0%`), manage classification rules, and use **Database Maintenance** (e.g., **Reset Everything** to start with an empty workspace).
+5. **Settings**: Edit Finnish company information, select VAT rate presets (`25.5%`, `14.0%`, `10.0%`, `0.0%`), manage classification rules, and use **Database Maintenance** (e.g., **Reset Everything** to start with an empty workspace).
 
 ---
 
 ## Deploying to Cloudflare Workers & D1
 
-See [`CLOUDFLARE.md`](./CLOUDFLARE.md) for full GitHub-to-Cloudflare deployment instructions, **D1 database binding (`DB`)**, and **`GEMINI_API_KEY` secret** configuration.
+See [`CLOUDFLARE.md`](./CLOUDFLARE.md) for full GitHub-to-Cloudflare deployment instructions and **D1 database binding (`DB`)** configuration.
 

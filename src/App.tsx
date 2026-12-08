@@ -4,7 +4,6 @@ import ExecutiveDashboard from './pages/ExecutiveDashboard.tsx';
 import VatProcessingCentre from './pages/VatProcessingCentre.tsx';
 import VatReturnHistory from './pages/VatReturnHistory.tsx';
 import BusinessIntelligence from './pages/BusinessIntelligence.tsx';
-import VatIntelligenceAssistant from './pages/VatIntelligenceAssistant.tsx';
 import Settings from './pages/Settings.tsx';
 import { api } from './services/api.ts';
 import type {
@@ -143,16 +142,6 @@ export default function App() {
           transactions={transactions}
           historicalTransactions={historicalTransactions}
           vatReturns={vatReturns}
-          vatRate={vatRate}
-        />
-      )}
-
-      {activePage === 'assistant' && (
-        <VatIntelligenceAssistant
-          transactions={transactions}
-          historicalTransactions={historicalTransactions}
-          vatReturns={vatReturns}
-          rules={rules}
           vatRate={vatRate}
         />
       )}

@@ -29,6 +29,4 @@ export interface AssetsFetcher {
 export interface WorkerEnv {
   ASSETS: AssetsFetcher;
   DB?: D1Database;
-  GEMINI_API_KEY?: string;
-  VATFLOW_GEMINI_API_KEY?: string;
 }

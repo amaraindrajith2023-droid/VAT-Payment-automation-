@@ -160,11 +160,5 @@ export const api = {
     request<{ success: boolean; action: string }>('/api/maintenance', {
       method: 'POST',
       body: JSON.stringify({ action })
-    }),
-
-  askAssistant: (question: string) =>
-    request<{ answer: string; model: string }>('/api/assistant', {
-      method: 'POST',
-      body: JSON.stringify({ question })
     })
 };

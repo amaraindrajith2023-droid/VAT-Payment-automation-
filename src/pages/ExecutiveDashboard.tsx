@@ -105,13 +105,6 @@ export default function ExecutiveDashboard({
               <span>Open Processing Centre</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('assistant')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm border border-slate-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Ask VAT Assistant</span>
-            </button>
           </div>
         </div>
       </section>

@@ -4,7 +4,6 @@ import {
   FileSpreadsheet,
   History,
   BarChart3,
-  Sparkles,
   Settings,
   Menu,
   X,
@@ -23,7 +22,6 @@ export const NAV_ITEMS: Array<{
   { id: 'processing', label: 'VAT Processing Centre', icon: FileSpreadsheet },
   { id: 'history', label: 'VAT Return History', icon: History },
   { id: 'bi', label: 'Business Intelligence', icon: BarChart3 },
-  { id: 'assistant', label: 'VAT Intelligence Assistant', icon: Sparkles },
   { id: 'settings', label: 'Settings', icon: Settings }
 ];
 
