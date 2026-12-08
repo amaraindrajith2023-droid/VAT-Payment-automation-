@@ -842,11 +842,14 @@ async function createApp() {
         return res.status(400).json({ error: 'Please provide a question for the assistant.' });
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      const primaryKey = process.env.GEMINI_API_KEY?.trim();
+      const fallbackKey = process.env.VATFLOW_GEMINI_API_KEY?.trim();
+      const apiKey =
+        primaryKey && primaryKey !== 'MY_GEMINI_API_KEY' ? primaryKey : fallbackKey;
+      if (!apiKey) {
         return res.status(400).json({
           error:
-            'GEMINI_API_KEY is not configured. Please set your Gemini API key in the Settings > Secrets panel.'
+            'GEMINI_API_KEY is not configured. Select a key in GEMINI_API_KEY or add VATFLOW_GEMINI_API_KEY in Settings > Secrets.'
         });
       }
 

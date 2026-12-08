@@ -327,12 +327,15 @@ export default {
           return jsonResponse({ error: 'Please provide a question for the assistant.' }, 400);
         }
 
-        const apiKey = env.GEMINI_API_KEY;
-        if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+        const primaryKey = env.GEMINI_API_KEY?.trim();
+        const fallbackKey = env.VATFLOW_GEMINI_API_KEY?.trim();
+        const apiKey =
+          primaryKey && primaryKey !== 'MY_GEMINI_API_KEY' ? primaryKey : fallbackKey;
+        if (!apiKey) {
           return jsonResponse(
             {
               error:
-                'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Cloudflare Worker Variables & Secrets.'
+                'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY or VATFLOW_GEMINI_API_KEY in Cloudflare Worker Variables & Secrets.'
             },
             400
           );
