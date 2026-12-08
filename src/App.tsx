@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Layout from './components/Layout.tsx';
 import ExecutiveDashboard from './pages/ExecutiveDashboard.tsx';
 import VatProcessingCentre from './pages/VatProcessingCentre.tsx';
@@ -29,6 +29,7 @@ export default function App() {
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const reloadSeqRef = useRef(0);
 
   const [rules, setRules] = useState<VatRule[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -39,6 +40,7 @@ export default function App() {
   const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
 
   const loadAllData = useCallback(async (silent = false) => {
+    const requestSeq = ++reloadSeqRef.current;
     if (!silent) {
       setLoading(true);
     }
@@ -52,15 +54,19 @@ export default function App() {
         api.getSettings().catch(() => DEFAULT_SETTINGS)
       ]);
 
+      if (requestSeq !== reloadSeqRef.current) return;
+
       setRules(Array.isArray(rulesRes) ? rulesRes : []);
       setTransactions(Array.isArray(txRes) ? txRes : []);
       setVatReturns(Array.isArray(returnsRes) ? returnsRes : []);
       setHistoricalTransactions(Array.isArray(histRes) ? histRes : []);
       setSettings(settingsRes || DEFAULT_SETTINGS);
     } catch (err) {
-      setError((err as Error).message || 'Unable to connect to VATFlow API.');
+      if (requestSeq === reloadSeqRef.current) {
+        setError((err as Error).message || 'Unable to connect to VATFlow API.');
+      }
     } finally {
-      if (!silent) {
+      if (!silent && requestSeq === reloadSeqRef.current) {
         setLoading(false);
       }
     }
@@ -77,6 +83,20 @@ export default function App() {
     },
     [loadAllData]
   );
+
+  const handleRuleCreated = useCallback((created: VatRule) => {
+    setRules((prev) => [
+      created,
+      ...prev.filter(
+        (r) =>
+          r.id !== created.id &&
+          !(
+            r.keyword.toLowerCase() === created.keyword.toLowerCase() &&
+            r.transaction_type === created.transaction_type
+          )
+      )
+    ]);
+  }, []);
 
   const pendingCount = useMemo(
     () => transactions.filter((t) => t.user_decision === 'Review Required').length,
@@ -126,6 +146,7 @@ export default function App() {
           transactions={transactions}
           vatRate={vatRate}
           onReloadAll={() => loadAllData(true)}
+          onRuleCreated={handleRuleCreated}
           onOpenRulesSettings={() => handleNavigate('settings')}
         />
       )}

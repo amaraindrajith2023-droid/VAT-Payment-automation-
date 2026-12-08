@@ -34,13 +34,15 @@ import type {
   TransactionRecord,
   TransactionType,
   VatApplicableFlag,
-  VatDecision
+  VatDecision,
+  VatRule
 } from '../types/vat.ts';
 
 interface VatProcessingCentreProps {
   transactions: TransactionRecord[];
   vatRate: number;
   onReloadAll: () => Promise<void>;
+  onRuleCreated?: (rule: VatRule) => void;
   onOpenRulesSettings?: () => void;
 }
 
@@ -48,6 +50,7 @@ export default function VatProcessingCentre({
   transactions,
   vatRate,
   onReloadAll,
+  onRuleCreated,
   onOpenRulesSettings
 }: VatProcessingCentreProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,6 +93,7 @@ export default function VatProcessingCentre({
   const [ruleVat, setRuleVat] = useState<VatApplicableFlag>('Yes');
   const [ruleVatRate, setRuleVatRate] = useState<string>('25.5');
   const [savingRule, setSavingRule] = useState(false);
+  const [ruleModalError, setRuleModalError] = useState<string | null>(null);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [manualForm, setManualForm] = useState<{
@@ -276,6 +280,7 @@ export default function VatProcessingCentre({
 
   function openRuleModal(tx: TransactionRecord) {
     setRuleModalTx(tx);
+    setRuleModalError(null);
     setRuleKeyword(extractSuggestedKeyword(tx.details));
     setRuleType(tx.transaction_type);
     const nextVat: VatApplicableFlag = tx.user_decision === 'No' ? 'No' : 'Yes';
@@ -291,15 +296,17 @@ export default function VatProcessingCentre({
     e.preventDefault();
     if (!ruleKeyword.trim()) return;
     setSavingRule(true);
+    setRuleModalError(null);
     try {
       const parsedRate = normalizeVatRate(ruleVatRate, ruleVat === 'No' ? 0 : 25.5);
-      await api.createRule({
+      const createdRule = await api.createRule({
         keyword: ruleKeyword.trim(),
         transactionType: ruleType,
         vatApplicable: ruleVat,
         vatRate: parsedRate,
         sourceTransactionId: ruleModalTx?.id
       });
+      onRuleCreated?.(createdRule);
       await api.reclassifyTransactions();
       await onReloadAll();
       setRuleModalTx(null);
@@ -310,7 +317,9 @@ export default function VatProcessingCentre({
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setStatusBanner({ type: 'error', message: (err as Error).message });
+      const msg = (err as Error).message || 'Failed to save classification rule.';
+      setRuleModalError(msg);
+      setStatusBanner({ type: 'error', message: msg });
     } finally {
       setSavingRule(false);
     }
@@ -967,6 +976,13 @@ export default function VatProcessingCentre({
             <p className="text-xs text-slate-500">
               Source: <span className="font-semibold text-slate-700">{ruleModalTx.details}</span>
             </p>
+
+            {ruleModalError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{ruleModalError}</span>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">

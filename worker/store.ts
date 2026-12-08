@@ -378,10 +378,24 @@ export class D1VatStore implements VatStore {
     await this.runBatched(updates);
 
     const createdId = Number(insertRes.meta?.last_row_id ?? 0);
-    const created = await this.db
-      .prepare('SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE id = ?')
-      .bind(createdId)
-      .first<VatRule>();
+    let created =
+      createdId > 0
+        ? await this.db
+            .prepare(
+              'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE id = ?'
+            )
+            .bind(createdId)
+            .first<VatRule>()
+        : null;
+
+    if (!created) {
+      created = await this.db
+        .prepare(
+          'SELECT id, keyword, transaction_type, vat_applicable, vat_rate FROM RULES WHERE LOWER(keyword) = LOWER(?) AND transaction_type = ? ORDER BY id DESC LIMIT 1'
+        )
+        .bind(keyword, transactionType)
+        .first<VatRule>();
+    }
 
     if (!created) {
       throw new Error('Created rule could not be read back.');
@@ -612,12 +626,23 @@ export class D1VatStore implements VatStore {
       .run();
 
     const createdId = Number(insertRes.meta?.last_row_id ?? 0);
-    const created = await this.db
-      .prepare(
-        'SELECT id, vat_period, vat_rate, input_vat, output_vat, vat_payable, confirmed_at FROM VATRETURNS WHERE id = ?'
-      )
-      .bind(createdId)
-      .first<VatReturnRecord>();
+    let created =
+      createdId > 0
+        ? await this.db
+            .prepare(
+              'SELECT id, vat_period, vat_rate, input_vat, output_vat, vat_payable, confirmed_at FROM VATRETURNS WHERE id = ?'
+            )
+            .bind(createdId)
+            .first<VatReturnRecord>()
+        : null;
+
+    if (!created) {
+      created = await this.db
+        .prepare(
+          'SELECT id, vat_period, vat_rate, input_vat, output_vat, vat_payable, confirmed_at FROM VATRETURNS ORDER BY id DESC LIMIT 1'
+        )
+        .first<VatReturnRecord>();
+    }
 
     if (!created) {
       throw new Error('Created VAT return could not be read back.');
